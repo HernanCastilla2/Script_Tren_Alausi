@@ -194,7 +194,7 @@ function obtenerFechasConApiKey(props) {
 }
 
 /**
- * Consulta los horarios y cupos disponibles para una fecha específica (YYYY-MM-DD).
+ * Consulta los horarios, cupos totales y detalle por vagón (coche) para una fecha específica (YYYY-MM-DD).
  */
 function obtenerHorariosDeFecha(fecha, apiKey) {
   const diaNombre = obtenerNombreDia(fecha);
@@ -216,12 +216,24 @@ function obtenerHorariosDeFecha(fecha, apiKey) {
         const disp = (item.estado_counts && typeof item.estado_counts.disponible === "number")
           ? item.estado_counts.disponible
           : (item.aforo_disponible || 0);
-        porHora[fn.hora] = (porHora[fn.hora] || 0) + disp;
+        const total = (item.estado_counts && typeof item.estado_counts.total === "number")
+          ? item.estado_counts.total
+          : (item.aforo_maximo || disp);
+        const nombreVagon = item.nombre_localidad || "Vagón";
+
+        if (!porHora[fn.hora]) {
+          porHora[fn.hora] = { cupos: 0, vagones: [] };
+        }
+        porHora[fn.hora].cupos += disp;
+        porHora[fn.hora].vagones.push({ nombre: nombreVagon, disp: disp, total: total });
       }
     });
 
     const horarios = Object.keys(porHora).sort().map(function (hora) {
-      return { hora: hora, cupos: porHora[hora] };
+      const vagonesOrdenados = porHora[hora].vagones.sort(function (a, b) {
+        return a.nombre.localeCompare(b.nombre, "es", { numeric: true });
+      });
+      return { hora: hora, cupos: porHora[hora].cupos, vagones: vagonesOrdenados };
     });
 
     return { fecha: fecha, dia: diaNombre, horarios: horarios };
@@ -287,45 +299,57 @@ function enviarCorreoAlerta(fechas, detalles, timestamp, esPrueba) {
     const fechasStr = fechas.join(", ");
     const prefijoPrueba = esPrueba ? "[PRUEBA] " : "";
 
-    // Cuerpo en texto plano (similar al mensaje original + horarios por día)
+    // Cuerpo en texto plano (fechas, horarios y cupos por vagón)
     const lineasTexto = detalles.map(function (d) {
-      const horasStr = d.horarios.length > 0
-        ? d.horarios.map(function (h) { return h.hora + " (" + h.cupos + " cupos)"; }).join(" | ")
-        : "Ver horarios en la web";
-      return "• " + d.dia + " " + d.fecha + ": " + horasStr;
+      if (d.horarios.length === 0) {
+        return "• " + d.dia + " " + d.fecha + ": Ver horarios en la web";
+      }
+      const sublineas = d.horarios.map(function (h) {
+        const vagonesStr = h.vagones.map(function (v) {
+          return v.nombre + ": " + v.disp + "/" + v.total;
+        }).join(", ");
+        return "  - " + h.hora + " (" + h.cupos + " cupos): " + vagonesStr;
+      }).join("\n");
+      return "• " + d.dia + " " + d.fecha + ":\n" + sublineas;
     }).join("\n");
 
     const cuerpoTexto =
-      "🚨 ¡Tiquetes del Tren de Alausí habilitados! Entra a comprar.\n\n" +
+      "🚂 ¡Tiquetes del Tren de Alausí habilitados! Entra a comprar.\n\n" +
       "Fechas habilitadas: " + fechasStr + "\n" +
       "Detectado: " + timestamp + "\n\n" +
-      "Horarios disponibles por día:\n" +
+      "Horarios y cupos disponibles por vagón:\n" +
       lineasTexto + "\n\n" +
       "Entra a comprar aquí:\n" + CONFIG.WEB_URL;
 
-    // Cuerpo HTML limpio con tabla de fechas, horarios y botón de compra
+    // Cuerpo HTML limpio con tabla de fechas, horarios, desglose por vagón y botón de compra
     const filasHtml = detalles.map(function (d) {
-      const badges = d.horarios.length > 0
+      const bloquesHora = d.horarios.length > 0
         ? d.horarios.map(function (h) {
-            return "<span style='display:inline-block;background:#fff3f3;border:1px solid #e57373;color:#b71c1c;padding:4px 8px;border-radius:5px;margin:2px 4px 2px 0;font-size:13px;'>" +
-              "🕒 <strong>" + h.hora + "</strong> (" + h.cupos + " cupos)</span>";
-          }).join(" ")
+            const vagonesHtml = h.vagones.map(function (v) {
+              return "<span style='display:inline-block;background:#f5f5f5;border:1px solid #ddd;color:#333;padding:2px 6px;border-radius:4px;margin:2px 4px 2px 0;font-size:12px;'>" +
+                v.nombre + ": <strong>" + v.disp + "/" + v.total + "</strong></span>";
+            }).join(" ");
+            return "<div style='margin-bottom:8px;'>" +
+              "<div style='font-size:13px;color:#b71c1c;margin-bottom:3px;'>🕒 <strong>" + h.hora + "</strong> (" + h.cupos + " cupos totales)</div>" +
+              "<div>" + vagonesHtml + "</div>" +
+              "</div>";
+          }).join("")
         : "<span style='color:#666;font-size:13px;'>Ver horarios en la web</span>";
 
       return "<tr>" +
-        "<td style='padding:10px;border-bottom:1px solid #eee;font-weight:bold;white-space:nowrap;'>📅 " + d.dia + " " + d.fecha + "</td>" +
-        "<td style='padding:10px;border-bottom:1px solid #eee;'>" + badges + "</td>" +
+        "<td style='padding:10px;border-bottom:1px solid #eee;font-weight:bold;vertical-align:top;white-space:nowrap;'>📅 " + d.dia + " " + d.fecha + "</td>" +
+        "<td style='padding:10px;border-bottom:1px solid #eee;'>" + bloquesHora + "</td>" +
         "</tr>";
     }).join("");
 
     const htmlBody =
-      "<div style='font-family:Arial,sans-serif;max-width:620px;padding:18px;border:2px solid #d32f2f;border-radius:10px;color:#222;'>" +
-      "<h2 style='color:#d32f2f;margin-top:0;'>🚨 " + prefijoPrueba + "¡Tiquetes del Tren de Alausí habilitados!</h2>" +
+      "<div style='font-family:Arial,sans-serif;max-width:650px;padding:18px;border:2px solid #d32f2f;border-radius:10px;color:#222;'>" +
+      "<h2 style='color:#d32f2f;margin-top:0;'>🚂 " + prefijoPrueba + "¡Tiquetes del Tren de Alausí habilitados!</h2>" +
       "<p style='font-size:14px;color:#555;margin-top:0;'><strong>Detectado:</strong> " + timestamp + "</p>" +
       "<table style='width:100%;border-collapse:collapse;margin:14px 0;'>" +
       "<thead><tr style='background:#fafafa;text-align:left;'>" +
       "<th style='padding:8px 10px;border-bottom:2px solid #ddd;'>Fecha</th>" +
-      "<th style='padding:8px 10px;border-bottom:2px solid #ddd;'>Horarios y cupos disponibles</th>" +
+      "<th style='padding:8px 10px;border-bottom:2px solid #ddd;'>Horarios y cupos por vagón</th>" +
       "</tr></thead>" +
       "<tbody>" + filasHtml + "</tbody>" +
       "</table>" +
@@ -336,7 +360,7 @@ function enviarCorreoAlerta(fechas, detalles, timestamp, esPrueba) {
 
     MailApp.sendEmail({
       to: destino,
-      subject: "🚨 " + prefijoPrueba + "[URGENTE] Tren de Alausí: Tiquetes habilitados (" + fechasStr + ")",
+      subject: "🚂 " + prefijoPrueba + "Tren de Alausí: Tiquetes habilitados (" + fechasStr + ")",
       body: cuerpoTexto,
       htmlBody: htmlBody
     });
