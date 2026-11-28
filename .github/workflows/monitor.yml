@@ -1,9 +1,9 @@
 name: Monitoreo Tren de Alausi
 
 on:
-  schedule:
-    # Usar minutos irregulares reduce fuertemente la congestión y demoras en GitHub Actions
-    - cron: '4,19,34,49 * * * *'
+  # Cron desactivado porque el monitoreo automático ahora corre cada 5 min en Google Apps Script
+  # schedule:
+  #   - cron: '4,19,34,49 * * * *'
   workflow_dispatch:
 
 permissions:
