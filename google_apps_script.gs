@@ -121,22 +121,23 @@ function monitorearTren() {
     const ntfyOk = enviarNotificacionNtfy(mensaje);
 
     // 2. Enviar correo de respaldo a Gmail (opcional)
+    let correoOk = false;
     if (CONFIG.ENVIAR_CORREO_RESPALDO) {
-      enviarCorreoRespaldo(fechasStr, timestamp, mensaje);
+      correoOk = enviarCorreoRespaldo(fechasStr, timestamp, mensaje);
     }
 
-    // Solo guardamos las fechas como conocidas si ntfy respondió correctamente
-    if (ntfyOk) {
+    // Guardamos las fechas como conocidas si al menos un canal (ntfy o Gmail) notificó correctamente
+    if (ntfyOk || correoOk) {
       const actualizadas = Array.from(new Set(knownDates.concat(nuevasFechas))).sort();
       props.setProperty("KNOWN_DATES", JSON.stringify(actualizadas));
 
       const historial = JSON.parse(props.getProperty("HISTORIAL") || "[]");
-      historial.push("[" + timestamp + "] Habilitadas: " + fechasStr);
+      historial.push("[" + timestamp + "] Habilitadas: " + fechasStr + " (ntfy=" + ntfyOk + ", gmail=" + correoOk + ")");
       props.setProperty("HISTORIAL", JSON.stringify(historial));
 
-      Logger.log("¡Alerta enviada y estado guardado para: " + fechasStr + "!");
+      Logger.log("¡Alerta enviada y estado guardado para: " + fechasStr + "! (ntfy=" + ntfyOk + ", gmail=" + correoOk + ")");
     } else {
-      Logger.log("No se actualizó KNOWN_DATES porque ntfy falló; se reintentará en 5 minutos.");
+      Logger.log("Ningún canal pudo notificar; se reintentará en 5 minutos.");
     }
   } catch (err) {
     Logger.log("Error en monitorearTren: " + err.message);
@@ -210,37 +211,61 @@ function extraerApiKeyDesdeWeb() {
   return matchKey[1];
 }
 
+/**
+ * Función rápida para probar únicamente el envío a ntfy y ver su respuesta exacta en los logs.
+ */
+function probarNtfy() {
+  const ok = enviarNotificacionNtfy("🔔 Prueba de ntfy desde Google Apps Script.");
+  Logger.log("Resultado probarNtfy: " + ok);
+}
+
 function enviarNotificacionNtfy(mensaje) {
-  const ntfyUrl = "https://ntfy.sh/" + CONFIG.TOPIC;
-  const resp = UrlFetchApp.fetch(ntfyUrl, {
-    method: "post",
-    contentType: "text/plain; charset=utf-8",
-    payload: mensaje,
-    muteHttpExceptions: true,
-    headers: {
-      "Title": "Tren Nariz del Diablo: Nuevas Fechas",
-      "Priority": "urgent",
-      "Tags": "rotating_light,train",
-      "Click": CONFIG.WEB_URL
-    }
+  const payload = JSON.stringify({
+    topic: CONFIG.TOPIC,
+    title: "Tren Nariz del Diablo: Nuevas Fechas",
+    message: mensaje,
+    priority: 5,
+    tags: ["rotating_light", "train"],
+    click: CONFIG.WEB_URL
   });
 
-  const code = resp.getResponseCode();
-  Logger.log("ntfy HTTP status: " + code);
-  return code >= 200 && code < 300;
+  for (let intento = 1; intento <= 2; intento++) {
+    const resp = UrlFetchApp.fetch("https://ntfy.sh", {
+      method: "post",
+      contentType: "application/json; charset=utf-8",
+      payload: payload,
+      muteHttpExceptions: true
+    });
+
+    const code = resp.getResponseCode();
+    const body = resp.getContentText();
+    Logger.log("ntfy intento " + intento + " -> HTTP " + code + " | " + body);
+
+    if (code >= 200 && code < 300) {
+      return true;
+    }
+    if (code === 429 && intento === 1) {
+      Utilities.sleep(2500);
+    } else {
+      break;
+    }
+  }
+  return false;
 }
 
 function enviarCorreoRespaldo(fechasStr, timestamp, mensaje) {
   try {
     const destino = CONFIG.EMAIL_DESTINO || Session.getEffectiveUser().getEmail();
-    if (!destino) return;
+    if (!destino) return false;
     MailApp.sendEmail({
       to: destino,
       subject: "🚨 Tren de Alausí: Nuevas fechas habilitadas (" + fechasStr + ")",
       body: mensaje
     });
     Logger.log("Correo de respaldo enviado a: " + destino);
+    return true;
   } catch (err) {
     Logger.log("No se pudo enviar correo de respaldo: " + err.message);
+    return false;
   }
 }
