@@ -11,12 +11,13 @@
 
 const CONFIG = {
   TOPIC: "tren_alausi_hernan_2026",
+  NTFY_TOKEN: "PEGA_AQUI_TU_TOKEN", // Ej: "tk_xxxxxxxxxxxxxxxxxxxxxxxxx" (NUNCA lo subas a un repo público)
   EVENT_ID: "063823ac-91ad-439a-b352-53e48869dd0b",
   SUBEVENT_ID: "4b41d460-67f4-4408-9ecd-f0e752b61ba5",
   WEB_URL: "https://app.ticketexito.com/evento/trenalausi/actividad/tren-turistico",
   API_BASE: "https://api.ticketexito.com/web",
   TIMEZONE: "America/Guayaquil", // UTC-5 (Ecuador / Colombia)
-  ENVIAR_CORREO_RESPALDO: true,  // Cambia a false si solo quieres notificación en ntfy
+  ENVIAR_CORREO_RESPALDO: true,
   EMAIL_DESTINO: ""              // Déjalo vacío para usar automáticamente el Gmail de esta cuenta
 };
 
@@ -212,11 +213,23 @@ function extraerApiKeyDesdeWeb() {
 }
 
 /**
- * Función rápida para probar únicamente el envío a ntfy y ver su respuesta exacta en los logs.
+ * Función rápida para probar únicamente el envío a ntfy con tu token y ver su respuesta en los logs.
  */
 function probarNtfy() {
-  const ok = enviarNotificacionNtfy("🔔 Prueba de ntfy desde Google Apps Script.");
+  const ok = enviarNotificacionNtfy("🔔 Prueba de alerta urgente en ntfy con token personal desde Google Apps Script.");
   Logger.log("Resultado probarNtfy: " + ok);
+}
+
+/**
+ * Función rápida para probar ambos canales (ntfy + Gmail) al mismo tiempo.
+ */
+function probarAmbosCanales() {
+  const ahora = new Date();
+  const timestamp = Utilities.formatDate(ahora, CONFIG.TIMEZONE, "yyyy-MM-dd HH:mm:ss") + " UTC-5";
+  const mensaje = "🔔 Prueba de doble notificación (ntfy + Gmail).\nHora: " + timestamp + "\n" + CONFIG.WEB_URL;
+  const ntfyOk = enviarNotificacionNtfy(mensaje);
+  const gmailOk = enviarCorreoRespaldo("PRUEBA", timestamp, mensaje);
+  Logger.log("Resultado prueba -> ntfy=" + ntfyOk + ", gmail=" + gmailOk);
 }
 
 function enviarNotificacionNtfy(mensaje) {
@@ -229,10 +242,16 @@ function enviarNotificacionNtfy(mensaje) {
     click: CONFIG.WEB_URL
   });
 
+  const headers = {};
+  if (CONFIG.NTFY_TOKEN && CONFIG.NTFY_TOKEN !== "PEGA_AQUI_TU_TOKEN") {
+    headers["Authorization"] = "Bearer " + CONFIG.NTFY_TOKEN.trim();
+  }
+
   for (let intento = 1; intento <= 2; intento++) {
     const resp = UrlFetchApp.fetch("https://ntfy.sh", {
       method: "post",
       contentType: "application/json; charset=utf-8",
+      headers: headers,
       payload: payload,
       muteHttpExceptions: true
     });
@@ -257,10 +276,22 @@ function enviarCorreoRespaldo(fechasStr, timestamp, mensaje) {
   try {
     const destino = CONFIG.EMAIL_DESTINO || Session.getEffectiveUser().getEmail();
     if (!destino) return false;
+
+    const htmlBody =
+      "<div style='font-family:Arial,sans-serif;max-width:560px;padding:16px;border:2px solid #d32f2f;border-radius:10px;'>" +
+      "<h2 style='color:#d32f2f;margin-top:0;'>🚨 ¡Nuevas fechas habilitadas — Tren de Alausí!</h2>" +
+      "<p style='font-size:16px;'><strong>Nuevas fechas:</strong> " + fechasStr + "</p>" +
+      "<p style='font-size:14px;color:#444;'><strong>Detectado:</strong> " + timestamp + "</p>" +
+      "<p style='margin:22px 0;'>" +
+      "<a href='" + CONFIG.WEB_URL + "' style='background:#d32f2f;color:#fff;padding:12px 20px;text-decoration:none;border-radius:6px;font-weight:bold;display:inline-block;'>🎟️ Entrar a comprar tiquetes</a>" +
+      "</p>" +
+      "</div>";
+
     MailApp.sendEmail({
       to: destino,
-      subject: "🚨 Tren de Alausí: Nuevas fechas habilitadas (" + fechasStr + ")",
-      body: mensaje
+      subject: "🚨 [URGENTE] Tren de Alausí: Nuevas fechas habilitadas (" + fechasStr + ")",
+      body: mensaje,
+      htmlBody: htmlBody
     });
     Logger.log("Correo de respaldo enviado a: " + destino);
     return true;
